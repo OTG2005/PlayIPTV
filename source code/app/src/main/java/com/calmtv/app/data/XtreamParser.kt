@@ -1,12 +1,19 @@
 package com.calmtv.app.data
 
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeToSequence
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.BufferedInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.PushbackInputStream
 import java.util.Base64
 
 /**
@@ -93,34 +100,57 @@ object XtreamParser {
         Category(id, o.str("category_name") ?: "Untitled")
     }.distinctBy { it.id }
 
-    fun liveStreams(root: JsonElement): List<LiveStream> = root.asList().mapNotNull {
-        val o = it.asObj() ?: return@mapNotNull null
-        val id = o.str("stream_id") ?: return@mapNotNull null
-        LiveStream(id, o.str("name") ?: "Channel $id", o.str("stream_icon"), o.str("epg_channel_id"), o.str("category_id"))
-    }.distinctBy { it.id }
+    fun liveStreams(root: JsonElement): List<LiveStream> = root.asList().mapNotNull(::liveStream).distinctBy { it.id }
+    fun vodStreams(root: JsonElement): List<VodStream> = root.asList().mapNotNull(::vodStream).distinctBy { it.id }
+    fun series(root: JsonElement): List<SeriesItem> = root.asList().mapNotNull(::seriesItem).distinctBy { it.id }
 
-    fun vodStreams(root: JsonElement): List<VodStream> = root.asList().mapNotNull {
-        val o = it.asObj() ?: return@mapNotNull null
-        val id = o.str("stream_id") ?: return@mapNotNull null
-        VodStream(
+    fun liveStream(e: JsonElement): LiveStream? {
+        val o = e.asObj() ?: return null
+        val id = o.str("stream_id") ?: return null
+        return LiveStream(id, o.str("name") ?: "Channel $id", o.str("stream_icon"), o.str("epg_channel_id"), o.str("category_id"))
+    }
+
+    fun vodStream(e: JsonElement): VodStream? {
+        val o = e.asObj() ?: return null
+        val id = o.str("stream_id") ?: return null
+        return VodStream(
             id, o.str("name", "title") ?: "Movie $id", o.str("stream_icon", "cover"),
             cleanRating(o.str("rating")), o.str("container_extension") ?: "mp4", o.str("category_id"),
         )
-    }.distinctBy { it.id }
+    }
 
-    fun series(root: JsonElement): List<SeriesItem> = root.asList().mapNotNull {
-        val o = it.asObj() ?: return@mapNotNull null
-        val id = o.str("series_id") ?: return@mapNotNull null
-        SeriesItem(
+    fun seriesItem(e: JsonElement): SeriesItem? {
+        val o = e.asObj() ?: return null
+        val id = o.str("series_id") ?: return null
+        return SeriesItem(
             id, o.str("name", "title") ?: "Series $id", o.str("cover"), cleanRating(o.str("rating")),
             o.str("plot"), yearOf(o.str("releaseDate", "release_date", "year")), o.str("category_id"),
+            o.firstImage("backdrop_path"),
         )
-    }.distinctBy { it.id }
+    }
+
+    /**
+     * Reads a list straight from the network, one entry at a time. A full catalog can be 100 MB
+     * of text, far too much to hold as a string and a tree. Lists sent as an object (some panels
+     * do that) are small enough to read whole.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun <T : Any> streamList(input: InputStream, item: (JsonElement) -> T?): List<T> {
+        val stream = PushbackInputStream(BufferedInputStream(input), 1)
+        var first = stream.read()
+        while (first == ' '.code || first == '\n'.code || first == '\r'.code || first == '\t'.code || first == 0xEF || first == 0xBB || first == 0xBF) first = stream.read()
+        if (first == -1) throw IOException("empty")
+        stream.unread(first)
+        return if (first == '['.code) json.decodeToSequence(stream, JsonElement.serializer(), DecodeSequenceMode.ARRAY_WRAPPED).mapNotNull(item).toList()
+        else parse(stream.reader().readText()).asList().mapNotNull(item)
+    }
 
     fun vodInfo(id: String, root: JsonElement, fallbackName: String = ""): VodInfo {
         val r = root.asObj()
         val info = r?.get("info").asObj() ?: JsonObject(emptyMap())
         val data = r?.get("movie_data").asObj() ?: JsonObject(emptyMap())
+        val video = info["video"].asObj()
+        val audio = info["audio"].asObj()
         return VodInfo(
             id = id,
             name = data.str("name") ?: info.str("name", "o_name") ?: fallbackName,
@@ -134,6 +164,8 @@ object XtreamParser {
             duration = info.str("duration"),
             rating = cleanRating(info.str("rating")),
             ext = data.str("container_extension") ?: "mp4",
+            quality = video?.let { Labels.quality(it.int("width") ?: 0, it.int("height") ?: 0) },
+            audio = Labels.audio(audio?.int("channels")),
         )
     }
 

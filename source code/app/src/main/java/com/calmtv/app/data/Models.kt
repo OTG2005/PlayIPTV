@@ -43,6 +43,7 @@ data class SeriesItem(
     val plot: String?,
     val year: String?,
     val categoryId: String?,
+    val backdrop: String? = null,
 )
 
 data class VodInfo(
@@ -58,6 +59,8 @@ data class VodInfo(
     val duration: String?,
     val rating: String?,
     val ext: String,
+    val quality: String? = null, // from the panel's video info, e.g. "FHD"
+    val audio: String? = null,   // e.g. "5.1 Surround"
 )
 
 data class Episode(
@@ -104,7 +107,22 @@ data class SavedItem(
     val position: Long = 0,      // ms
     val duration: Long = 0,      // ms
     val updatedAt: Long = 0,
+    val backdrop: String? = null, // wide artwork for the Continue watching cards
 ) {
     val key get() = "$type:$id"
     val progress get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
 }
+
+/** The four selectable backgrounds. */
+enum class Texture(val label: String) {
+    WAVES("Silk Waves"), WEAVE("Acoustic Weave"), PRISM("Prism Grid"), SPOTLIGHT("Velvet Spotlight"),
+}
+
+enum class ThemeMode(val label: String) { SYSTEM("Auto"), DARK("Dark"), LIGHT("Light") }
+
+/** What the user picked under Hub: background and theme. */
+data class Look(val texture: Texture = Texture.WAVES, val mode: ThemeMode = ThemeMode.SYSTEM)
+
+/** How many titles one catalog (live, movies or series) holds, in total and per category. */
+@Serializable
+data class CatalogCount(val total: Int, val byCategory: Map<String, Int>, val at: Long)

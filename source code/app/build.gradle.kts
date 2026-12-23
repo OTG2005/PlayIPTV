@@ -13,11 +13,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.calmtv.app"
+        applicationId = "com.calmtv.app" // from the first version; changing it would orphan existing installs
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "2.1"
     }
 
     buildTypes {
@@ -47,7 +47,6 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
 

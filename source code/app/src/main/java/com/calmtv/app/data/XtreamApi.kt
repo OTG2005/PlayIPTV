@@ -7,6 +7,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -46,25 +47,42 @@ class XtreamApi(private val server: String, private val username: String, privat
         return b.build()
     }
 
-    private suspend fun get(url: HttpUrl): JsonElement = withContext(Dispatchers.IO) {
+    /** Runs the request and [read]s the answer off the main thread, with every failure put in plain words. */
+    private suspend fun <T> fetch(url: HttpUrl, read: (ResponseBody) -> T): T = withContext(Dispatchers.IO) {
         val resp = try {
             Net.client.newCall(Request.Builder().url(url).build()).execute()
         } catch (e: IOException) {
-            android.util.Log.w("CalmTV", "Request failed: ${url.host}", e)
+            android.util.Log.w("PlayIPTV", "Request failed: ${url.host}", e)
             throw XtreamException("Can't reach the server. Check the link and your connection.")
         }
         resp.use { r ->
             if (r.code == 401 || r.code == 403) throw XtreamException("The server refused access (${r.code}).")
             if (!r.isSuccessful) throw XtreamException("The server answered with an error (${r.code}).")
-            val body = r.body.string()
-            if (body.isBlank()) throw XtreamException("The server sent an empty answer.")
             try {
-                XtreamParser.parse(body)
+                read(r.body)
+            } catch (e: XtreamException) {
+                throw e
+            } catch (e: IOException) {
+                throw XtreamException("The connection broke off. Try again.")
+            } catch (e: OutOfMemoryError) {
+                throw XtreamException("This list is too big for this phone's memory.")
             } catch (e: Exception) {
                 throw XtreamException("The server's answer could not be read. Is this an Xtream Codes link?")
             }
         }
     }
+
+    private suspend fun get(url: HttpUrl): JsonElement = fetch(url) { body ->
+        val text = body.string()
+        if (text.isBlank()) throw XtreamException("The server sent an empty answer.")
+        XtreamParser.parse(text)
+    }
+
+    /** All entries of one list, or only those of [categoryId]. */
+    private suspend fun <T : Any, K> list(action: String, categoryId: String?, item: (JsonElement) -> T?, key: (T) -> K): List<T> =
+        fetch(apiUrl(action, *(if (categoryId == null) emptyArray() else arrayOf("category_id" to categoryId)))) { body ->
+            XtreamParser.streamList(body.byteStream(), item).distinctBy(key)
+        }
 
     suspend fun login(): LoginResult = XtreamParser.login(get(apiUrl(null)))
 
@@ -76,12 +94,9 @@ class XtreamApi(private val server: String, private val username: String, privat
         })),
     )
 
-    private fun params(categoryId: String?) =
-        if (categoryId == null) emptyArray() else arrayOf("category_id" to categoryId)
-
-    suspend fun live(categoryId: String?) = XtreamParser.liveStreams(get(apiUrl("get_live_streams", *params(categoryId))))
-    suspend fun movies(categoryId: String?) = XtreamParser.vodStreams(get(apiUrl("get_vod_streams", *params(categoryId))))
-    suspend fun series(categoryId: String?) = XtreamParser.series(get(apiUrl("get_series", *params(categoryId))))
+    suspend fun live(categoryId: String?) = list("get_live_streams", categoryId, XtreamParser::liveStream) { it.id }
+    suspend fun movies(categoryId: String?) = list("get_vod_streams", categoryId, XtreamParser::vodStream) { it.id }
+    suspend fun series(categoryId: String?) = list("get_series", categoryId, XtreamParser::seriesItem) { it.id }
 
     suspend fun vodInfo(id: String, name: String) = XtreamParser.vodInfo(id, get(apiUrl("get_vod_info", "vod_id" to id)), name)
     suspend fun seriesInfo(id: String, name: String) =

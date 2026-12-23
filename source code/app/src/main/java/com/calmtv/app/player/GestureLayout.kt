@@ -12,10 +12,9 @@ enum class Gesture { BRIGHTNESS, VOLUME, SEEK }
 
 /**
  * Wraps the PlayerView and turns drags into gestures: up/down on the left half is
- * brightness, on the right half volume, and left/right seeks. Taps still reach the
- * player (to show the controls), because a drag is only taken over once it moves
- * past the touch slop. The seek bar asks its parents not to intercept, so scrubbing
- * it is never mistaken for a gesture.
+ * brightness, on the right half volume, and left/right seeks. A touch that never moves
+ * past the touch slop is a tap, which shows or hides the controls. The controls float
+ * above this view and keep their own touches.
  */
 class GestureLayout(context: Context) : FrameLayout(context) {
 
@@ -25,23 +24,23 @@ class GestureLayout(context: Context) : FrameLayout(context) {
         /** [dx] and [dy] are the distance moved since the finger went down, in pixels. */
         fun onGestureMove(gesture: Gesture, dx: Float, dy: Float, width: Int, height: Int)
         fun onGestureEnd(gesture: Gesture, cancelled: Boolean)
+        fun onTap()
     }
 
     var listener: Listener? = null
     var gesturesEnabled = true
-    /** Height of the area at the bottom that belongs to the controls (seek bar, buttons). */
-    var bottomExclusionPx = 0
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop * 1.5f
     private val edgePx = 24 * resources.displayMetrics.density
     private var downX = 0f
     private var downY = 0f
     private var tracking = false
+    private var moved = false
     private var active: Gesture? = null
 
     private fun canStart(ev: MotionEvent): Boolean =
         gesturesEnabled && listener != null &&
-            ev.y > height * 0.08f && ev.y < height - bottomExclusionPx &&
+            ev.y > height * 0.08f && ev.y < height - edgePx &&
             ev.x > edgePx && ev.x < width - edgePx
 
     /** Decides which gesture a drag is once it passes the slop. Returns true if one started. */
@@ -61,32 +60,42 @@ class GestureLayout(context: Context) : FrameLayout(context) {
         return true
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = ev.x; downY = ev.y; active = null
-                tracking = canStart(ev)
-            }
-            MotionEvent.ACTION_MOVE -> if (tracking && active == null && tryStart(ev)) return true
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> tracking = false
-        }
-        return active != null
+    init {
+        isClickable = true // lets switch and voice access bring the controls back
+        defaultFocusHighlightEnabled = false // no tint over the video
+    }
+
+    /** Nothing inside the video view reacts to touch, so every touch is handled here. */
+    override fun onInterceptTouchEvent(ev: MotionEvent) = true
+
+    /** Also how accessibility services "tap" the video. */
+    override fun performClick(): Boolean {
+        super.performClick()
+        listener?.onTap()
+        return true
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
-            // Only reached when no child wanted the touch.
+            // Every touch is accepted: near the edges it can't become a swipe, but still a tap.
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x; downY = ev.y; active = null
+                moved = false
                 tracking = canStart(ev)
-                return tracking
             }
             MotionEvent.ACTION_MOVE -> {
+                if (hypot(ev.x - downX, ev.y - downY) >= slop) moved = true
                 if (active == null && tracking) tryStart(ev)
                 active?.let { listener?.onGestureMove(it, ev.x - downX, ev.y - downY, width, height) }
             }
-            MotionEvent.ACTION_UP -> finish(false)
+            // A second finger (a pinch, a resting thumb) means it isn't a swipe after all.
+            MotionEvent.ACTION_POINTER_DOWN -> { moved = true; finish(true) }
+            MotionEvent.ACTION_UP -> {
+                val tap = active == null && !moved
+                finish(false)
+                if (tap) performClick()
+            }
             MotionEvent.ACTION_CANCEL -> finish(true)
         }
         return true

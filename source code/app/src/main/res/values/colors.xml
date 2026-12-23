@@ -1,5 +1,6 @@
 <resources>
-    <color name="bg">#F6F5F1</color>
-    <color name="icon_bg">#2F5D62</color>
-    <color name="icon_fg">#EAF2EF</color>
+    <color name="bg">#F2F3F7</color>
+    <color name="icon_bg">#0D0E12</color>
+    <color name="icon_fg">#F8FAFC</color>
+    <color name="icon_accent">#E52E4D</color>
 </resources>

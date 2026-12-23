@@ -6,6 +6,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.calmtv.app.data.Look
 import com.calmtv.app.data.Net
 import com.calmtv.app.data.Repository
 import com.calmtv.app.data.Store
@@ -32,10 +33,15 @@ class CalmApp : Application(), SingletonImageLoader.Factory {
     lateinit var session: StateFlow<Session>
         private set
 
+    /** Background and theme; null until read from disk. */
+    lateinit var look: StateFlow<Look?>
+        private set
+
     override fun onCreate() {
         super.onCreate()
         instance = this
         store = Store(this)
+        look = store.look.stateIn(appScope, SharingStarted.Eagerly, null)
         session = store.activeAccount
             .map { acc -> if (acc == null) Session.NoAccount else Session.Ready(Repository(acc)) }
             .stateIn(appScope, SharingStarted.Eagerly, Session.Loading)

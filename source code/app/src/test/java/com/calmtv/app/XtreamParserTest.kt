@@ -104,4 +104,17 @@ class XtreamParserTest {
         assertEquals("http://host.tv/sub", XtreamParser.normalizeServer("host.tv/sub/")!!.base)
         assertNull(XtreamParser.normalizeServer("   "))
     }
+
+    @Test fun streamedListsMatchParsedOnes() {
+        fun names(json: String) = XtreamParser.streamList(json.byteInputStream(), XtreamParser::liveStream).map { it.name }
+        assertEquals(listOf("A", "Ünï"), names("""[{"stream_id":1,"name":"A"},{"name":"no id"},{"stream_id":"2","name":"Ünï","x":{"y":[1,2]}}]"""))
+        assertEquals(listOf("A"), names(" \n[{\"stream_id\":1,\"name\":\"A\"}]"))
+        assertEquals(listOf("A"), names("\uFEFF[{\"stream_id\":1,\"name\":\"A\"}]"))
+        // Some panels send an object instead of a list, or false when there is nothing.
+        assertEquals(listOf("A"), names("""{"0":{"stream_id":1,"name":"A"}}"""))
+        assertTrue(names("[]").isEmpty())
+        assertTrue(names("false").isEmpty())
+        assertTrue(runCatching { names("") }.isFailure)
+        assertTrue(runCatching { names("""[{"stream_id":1,"na""") }.isFailure)
+    }
 }
